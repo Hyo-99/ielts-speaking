@@ -201,3 +201,30 @@ summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
 .intent { background: var(--bg); border-radius: 10px; padding: .7rem 1rem; }
 .typed { margin-top: 1rem; }
 .typed textarea { margin-top: .5rem; min-height: 6rem; }
+
+/* Retrieval drills */
+.recall .cue { font-size: 1.7rem; font-weight: 800; text-align: center; margin: 1.2rem 0 .3rem; line-height: 1.35; }
+.recall .cue-sub { text-align: center; min-height: 1.4em; }
+.bar { height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; margin: 1rem 0; }
+.bar > div { height: 100%; width: 100%; background: var(--primary); transition: width .05s linear; }
+.bar > div.low { background: var(--accent); }
+.recall .live { text-align: center; min-height: 1.6em; }
+.btns.center { justify-content: center; }
+.ans { border-radius: 12px; padding: 1rem 1.2rem; margin: .6rem 0; text-align: center; }
+.ans.ok { background: var(--ins); }
+.ans.miss { background: var(--del); }
+.ans-expr { font-size: 1.4rem; font-weight: 800; }
+.verdict { margin-top: .4rem; font-weight: 600; }
+.stats3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; margin: 1rem 0; }
+.miss-list { display: grid; gap: .3rem; }
+.miss-row { display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; padding: .4rem 0; border-bottom: 1px solid var(--line); }
+.burst-top { display: flex; justify-content: center; align-items: baseline; gap: 2rem; }
+.burst-count { font-size: 1.3rem; }
+.chips.burst { justify-content: center; gap: .5rem; margin: 1rem 0; }
+.chip.tgt { font-size: .95rem; padding: .3rem .8rem; color: var(--muted); letter-spacing: .1em; }
+.chip.tgt.got { background: var(--ins); color: var(--ins-ink); border-color: var(--ins-ink); letter-spacing: normal; font-weight: 600; }
+.tgt-list { display: grid; gap: .3rem; }
+.tgt-row { display: flex; gap: .6rem; align-items: center; padding: .45rem .7rem; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.tgt-row.got { background: var(--ins); }
+.tgt-text { flex: 1; }
+label.mini { flex-direction: row !important; align-items: center; gap: .4rem !important; }

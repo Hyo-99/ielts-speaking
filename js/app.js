@@ -6,6 +6,7 @@ import {
 import { AnswerRecorder, hasSpeechRecognition, decodeAudio, spokenWords, beep, metrics } from "./audio.js";
 import { analyzeAnswer, analyzeFree, transcribe, generateCueCard, testKey, hasKey, translateToKorean } from "./gemini.js";
 import { speak, stopSpeaking, voices, onVoicesReady, unlockAudio } from "./tts.js";
+import { recallPage, stopRecall } from "./recall.js";
 
 // ---------------- helpers ----------------
 const $ = (s, el = document) => el.querySelector(s);
@@ -66,6 +67,7 @@ class Runner {
 }
 function startRunner() { stopRunner(); runner = new Runner(); return runner; }
 function stopRunner() {
+  stopRecall();
   if (runner) { runner.abort(); runner = null; }
   stopSpeaking();
   if (recorder.mr && recorder.mr.state !== "inactive") recorder.stop();
@@ -532,6 +534,7 @@ pages.home = async () => {
     </section>
     <section class="grid4">
       <a class="tile" href="#free"><div class="tile-ic">💬</div><b>자유 말하기</b><span>하고 싶은 말을 원어민 표현으로</span></a>
+      <a class="tile" href="#recall"><div class="tile-ic">⚡</div><b>순발력</b><span>아는 표현을 몇 초 안에 꺼내기</span></a>
       <a class="tile" href="#mock"><div class="tile-ic">🎯</div><b>실전 모의고사</b><span>Part 1→2→3 전체, 약 12~14분</span></a>
       <a class="tile" href="#practice"><div class="tile-ic">🧩</div><b>연습 (바로 교정)</b><span>한 질문씩 답하고 즉시 교정</span></a>
       <a class="tile" href="#432"><div class="tile-ic">⏱</div><b>4-3-2 연습</b><span>같은 주제를 4분·3분·2분</span></a>
@@ -949,6 +952,8 @@ pages.session = async (id) => {
   $("#s-del").onclick = async () => { if (confirm("이 기록과 녹음을 삭제할까요? (표현 뱅크는 그대로 남아요)")) { await deleteSession(id); location.hash = "#history"; } };
 };
 
+pages.recall = () => recallPage(main);
+
 pages.history = async () => {
   const sessions = await getSessions();
   main.innerHTML = `<section class="card"><h2>📒 기록</h2>${sessions.map(sessionRow).join("") || `<p class="muted">아직 기록이 없어요.</p>`}</section>`;
@@ -1166,6 +1171,7 @@ async function route() {
   stopRunner();
   let [name, arg] = location.hash.replace(/^#/, "").split("/");
   if (name === "mock-reset") { location.replace("#mock"); return; }
+  if (name === "recall-reset") { location.replace("#recall"); return; }
   if (!pages[name]) name = "home";
   $$("nav a").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + (name === "session" ? "history" : name === "review" ? "bank" : name)));
   window.scrollTo(0, 0);

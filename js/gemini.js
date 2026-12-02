@@ -198,6 +198,36 @@ export async function analyzeFree({ topic, tone, transcript, typed, wavBlob }, o
   return parseJSON(textOf(json));
 }
 
+// ---------- Retrieval drills ----------
+export async function generateCards(topic, n = 10) {
+  const s = getSettings();
+  const item = ANALYSIS_SCHEMA.properties.expressions.items;
+  const json = await call(s.textModel, {
+    contents: [{ role: "user", parts: [{ text:
+      `Create ${n} flashcards of natural, high-value spoken English expressions (B2–C1) that a Korean graduate student living in Melbourne would genuinely use, on this topic/situation: "${topic || "everyday conversation"}". ` +
+      `Prefer reusable multi-word chunks, collocations, phrasal verbs and idioms that native speakers really use (no outdated idioms, no heavy Australian slang). ` +
+      `meaning_ko must be a specific Korean cue (meaning + the situation in brackets) so that this expression is clearly the intended answer. ` +
+      `stress: write the expression with STRESSED syllables in CAPITALS. replaces: a plainer way a learner might say it (English). example: one natural example sentence. All *_ko fields in Korean.` }] }],
+    generationConfig: { responseMimeType: "application/json", responseSchema: { type: "ARRAY", items: item }, temperature: 0.9 },
+  });
+  let arr;
+  try { arr = JSON.parse(textOf(json)); } catch { throw new Error("AI 응답을 해석하지 못했어요. 다시 시도해 주세요."); }
+  return Array.isArray(arr) ? arr : [];
+}
+
+export async function generateBurstTheme(meaningKo) {
+  const s = getSettings();
+  const json = await call(s.textModel, {
+    contents: [{ role: "user", parts: [{ text:
+      `The learner (Korean, advanced) wants to practise quickly recalling many natural English ways to express: "${meaningKo}". ` +
+      `Give 8 different expressions a native speaker would actually use in conversation, from plain to more vivid/advanced. Use ~ for slots. ` +
+      `Return JSON {"label": "<short English keyword> (<Korean meaning>)", "targets": [8 strings]}` }] }],
+    generationConfig: { responseMimeType: "application/json", temperature: 0.8 },
+  });
+  const t = parseJSON(textOf(json));
+  return { id: "ai-" + Date.now().toString(36), label: t.label || meaningKo, targets: (t.targets || []).filter(Boolean) };
+}
+
 export async function transcribe(wavBlob, onStatus) {
   const s = getSettings();
   const json = await call(s.textModel, {
