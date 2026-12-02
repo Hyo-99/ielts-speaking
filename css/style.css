@@ -196,3 +196,8 @@ summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
 .corrected.bilingual .sent:first-child { margin-top: 0; }
 .corrected.bilingual .ko-line { display: block; font-size: .92rem; color: var(--muted); line-height: 1.6; }
 .corrected.bilingual .ko-block { display: block; margin-top: .8rem; padding-top: .6rem; border-top: 1px dashed var(--line); font-size: .92rem; color: var(--muted); }
+
+/* Free talk */
+.intent { background: var(--bg); border-radius: 10px; padding: .7rem 1rem; }
+.typed { margin-top: 1rem; }
+.typed textarea { margin-top: .5rem; min-height: 6rem; }

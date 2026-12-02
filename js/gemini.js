@@ -136,6 +136,68 @@ export async function analyzeAnswer({ part, question, cueCard, transcript, wavBl
   return parseJSON(textOf(json));
 }
 
+// ---------- Free talk: "say what I want to say, the native way" ----------
+const FREE_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    no_speech: { type: "BOOLEAN" },
+    transcript: S,
+    intent_ko: S,
+    corrected: S,
+    corrected_ko: { type: "ARRAY", items: S },
+    changes: ANALYSIS_SCHEMA.properties.changes,
+    expressions: ANALYSIS_SCHEMA.properties.expressions,
+    tips_ko: S,
+  },
+  required: ["no_speech", "transcript", "intent_ko", "corrected", "corrected_ko", "changes", "expressions", "tips_ko"],
+};
+
+const TONE = {
+  auto: "Infer the right register from the situation.",
+  casual: "Casual: relaxed, friendly everyday speech (friends, classmates, flatmates).",
+  neutral: "Neutral: polite but natural (colleagues, people you've just met, service situations).",
+  formal: "Formal/professional: polished but still spoken, not written (interviews, meetings with supervisors, presentations).",
+};
+
+function freePrompt() {
+  return `You are an expert English speaking coach. The learner is a Korean native speaker with good grammar knowledge and a large vocabulary, who often hesitates because they are not sure how a native speaker would actually say what they mean. They have just said, in their own English, something they genuinely want to be able to say in real life.
+
+Your job:
+0. NO_SPEECH: If there is no real attempt (silence, noise, only "um"/"uh", only a word or two), set no_speech true, corrected "", empty arrays, and say so briefly in tips_ko. NEVER invent content.
+1. TRANSCRIPT: verbatim, as actually spoken (keep fillers, false starts, mistakes). If the learner switched to Korean words when stuck, write those words in Hangul. If text was typed instead of spoken, copy it.
+2. INTENT_KO: in Korean, 1–3 sentences describing what the learner is trying to say and the purpose/feeling behind it, so they can check you understood them correctly.
+3. CORRECTED: how a fluent, articulate native speaker would naturally say the SAME message in this situation, out loud.
+   - Keep the learner's content and intent exactly. Do NOT add new facts, ideas, compliments or details. Do NOT drop content.
+   - Fix grammar, unnatural word choice, Konglish, overly literal translations from Korean, and register mismatches. Where the learner used Korean words, express them in natural English.
+   - Natural spoken English: contractions, natural chunks and collocations, sensible sentence lengths. What a real person would actually say: not textbook, not essay-like, not over-the-top idiomatic.
+   - Follow the requested tone. Australian/British spelling; avoid strongly Australian slang.
+   - Plain text only.
+4. CORRECTED_KO: one natural Korean sentence per English sentence of CORRECTED, same order (split at . ! ?).
+5. CHANGES: the 4–10 most useful edits. "original" = learner's words, "improved" = yours, "reason_ko" = in Korean, explain WHY a native speaker would not say it the learner's way (e.g. literal translation from Korean, too stiff, wrong nuance, unnatural collocation) and when the learner's version would be OK.
+6. EXPRESSIONS: 5–10 reusable expressions from CORRECTED that the learner can use again in other situations (same fields as described: expression, type, meaning_ko, nuance_ko, stress with STRESSED syllables in CAPITALS, ipa, replaces, example on a different topic, register).
+7. TIPS_KO: in Korean, 1–2 sentences on the main habit to work on.
+All *_ko fields in Korean, everything else in English.`;
+}
+
+export async function analyzeFree({ topic, tone, transcript, typed, wavBlob }, onStatus) {
+  const s = getSettings();
+  const parts = [];
+  let task = `Situation: ${topic || "(not given; infer from what they say)"}\nTone: ${TONE[tone] || TONE.auto}\n`;
+  if (typed) task += `\nThe learner TYPED this (not spoken):\n"${typed}"`;
+  else if (wavBlob) {
+    parts.push({ inlineData: { mimeType: "audio/wav", data: await blobToBase64(wavBlob) } });
+    task += `\nThe learner's speech is in the attached audio.`;
+    if (transcript) task += ` (Rough browser transcript, may contain errors: "${transcript}")`;
+  } else task += `\nThe learner's speech (browser speech recognition, may contain errors):\n"${transcript || ""}"`;
+  parts.push({ text: task });
+  const json = await call(s.textModel, {
+    systemInstruction: { parts: [{ text: freePrompt() }] },
+    contents: [{ role: "user", parts }],
+    generationConfig: { responseMimeType: "application/json", responseSchema: FREE_SCHEMA, temperature: 0.5 },
+  }, onStatus);
+  return parseJSON(textOf(json));
+}
+
 export async function transcribe(wavBlob, onStatus) {
   const s = getSettings();
   const json = await call(s.textModel, {

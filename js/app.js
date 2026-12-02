@@ -4,7 +4,7 @@ import {
   getBank, addToBank, saveBankItem, deleteBankItem, INTERVAL_DAYS, exportAll, importAll,
 } from "./storage.js";
 import { AnswerRecorder, hasSpeechRecognition, decodeAudio, spokenWords, beep, metrics } from "./audio.js";
-import { analyzeAnswer, transcribe, generateCueCard, testKey, hasKey, translateToKorean } from "./gemini.js";
+import { analyzeAnswer, analyzeFree, transcribe, generateCueCard, testKey, hasKey, translateToKorean } from "./gemini.js";
 import { speak, stopSpeaking, voices, onVoicesReady, unlockAudio } from "./tts.js";
 
 // ---------------- helpers ----------------
@@ -16,7 +16,8 @@ const main = $("#main");
 const recorder = new AnswerRecorder();
 const ABORT = new Error("aborted");
 const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const MODE_LABEL = { mock: "실전 모의고사", practice: "연습", "432": "4-3-2 연습" };
+const TONE_LABEL = { auto: "자동", casual: "편한 대화", neutral: "일반", formal: "격식" };
+const MODE_LABEL = { free: "자유 말하기", mock: "실전 모의고사", practice: "연습", "432": "4-3-2 연습" };
 
 function toast(msg, ms = 4500) {
   const t = document.createElement("div");
@@ -265,13 +266,16 @@ async function processOne(sid, aid, { force = false } = {}) {
       await status("세 번의 답변을 비교하고 교정하는 중…");
       analysis = await analyzeAnswer({ part: 2, cueCard: a.cueCard, rounds }, status);
     } else {
-      const { empty, dec } = await looksEmpty(a.audioKey, a.liveTranscript);
+      const { empty, dec } = a.typed ? { empty: spokenWords(a.typed) < 2, dec: null } : await looksEmpty(a.audioKey, a.liveTranscript);
       if (empty && !force) { await markEmpty(dec ? dec.voicedSec : 0); return; }
       const wav = set.aiTranscribe && dec ? dec.wav : null;
-      analysis = await analyzeAnswer({ part: a.part, question: a.question, cueCard: a.cueCard, transcript: a.liveTranscript, wavBlob: wav }, status);
+      if (a.mode === "free") {
+        await status(a.typed ? "AI가 의도를 파악하고 교정하는 중…" : "AI가 듣고, 의도를 파악하고, 교정하는 중… (보통 10~40초)");
+        analysis = await analyzeFree({ topic: a.topic, tone: a.tone, transcript: a.liveTranscript, typed: a.typed, wavBlob: wav }, status);
+      } else analysis = await analyzeAnswer({ part: a.part, question: a.question, cueCard: a.cueCard, transcript: a.liveTranscript, wavBlob: wav }, status);
     }
-    if (analysis.no_speech || (!a.rounds && spokenWords(analysis.transcript) < 2) || !analysis.corrected) { await markEmpty(null); return; }
-    const source = a.cueCard ? a.cueCard.split("\n")[0] : a.question;
+    if (analysis.no_speech || (!a.rounds && spokenWords(analysis.transcript || a.typed) < 2) || !analysis.corrected) { await markEmpty(null); return; }
+    const source = a.mode === "free" ? `자유 말하기: ${a.topic || "주제 없음"}` : a.cueCard ? a.cueCard.split("\n")[0] : a.question;
     const added = await addToBank((analysis.expressions || []).map((e) => ({ ...e, sourceQuestion: source, sessionId: sid, answerId: aid })), sid);
     await updateAnswer(sid, aid, { status: "done", analysis, statusMsg: "", bankAdded: added, error: "" });
   } catch (e) {
@@ -337,7 +341,9 @@ function bandsHtml(b, hasAudio) {
 
 function answerCard(a, { practice = false } = {}) {
   const an = a.analysis;
-  const head = `<header><span class="pill">Part ${a.part}</span>${a.rounds ? `<span class="pill alt">4-3-2</span>` : ""}
+  const isFree = a.mode === "free";
+  const head = isFree ? `<header><span class="pill alt">자유 말하기</span><span class="chip">${esc(TONE_LABEL[a.tone] || "자동")}</span>
+    <h3>${esc(a.topic || "주제 없이 말하기")}</h3></header>` : `<header><span class="pill">Part ${a.part}</span>${a.rounds ? `<span class="pill alt">4-3-2</span>` : ""}
     <h3>${esc(a.cueCard ? a.cueCard.split("\n")[0] : a.question)}</h3>
     <button class="icon" data-say="${esc(a.cueCard ? a.cueCard.split("\n")[0] : a.question)}" title="질문 듣기">🔊</button></header>
     ${a.cueCard ? `<details><summary>큐카드 보기</summary><pre class="cuecard">${esc(a.cueCard)}</pre></details>` : ""}`;
@@ -347,6 +353,8 @@ function answerCard(a, { practice = false } = {}) {
     rec = `<table class="rounds"><tr><th>Round</th><th>시간</th><th>WPM</th><th>군말</th><th>녹음</th></tr>
       ${a.rounds.map((r, i) => { const m = metrics(r.transcript || r.liveTranscript, r.durationSec); return `<tr><td>${i + 1} (${[4, 3, 2][i]}분)</td><td>${fmt(r.durationSec)}</td><td>${m.wpm}</td><td>${m.fillers}</td><td><audio controls preload="none" data-audio-key="${esc(r.audioKey || "")}"></audio></td></tr>`; }).join("")}</table>
       ${a.rounds.map((r, i) => `<details><summary>Round ${i + 1} 받아쓰기</summary><p class="transcript">${esc(r.transcript || r.liveTranscript || "(없음)")}</p></details>`).join("")}`;
+  } else if (a.typed) {
+    rec = `<p class="muted small">⌨️ 글로 입력한 내용</p>`;
   } else {
     const t = an?.transcript || a.liveTranscript;
     rec = `<div class="rec-line"><audio controls preload="none" data-audio-key="${esc(a.audioKey || "")}"></audio>
@@ -355,9 +363,11 @@ function answerCard(a, { practice = false } = {}) {
 
   let body = "";
   if (a.status === "done" && an) {
-    const myText = an.transcript || a.liveTranscript || "";
+    const myText = an.transcript || a.typed || a.liveTranscript || "";
     body = `
-      ${a.rounds ? "" : `<section><h4>내 답변 (받아쓰기)</h4><p class="transcript">${esc(myText)}</p></section>`}
+      ${a.rounds ? "" : `<section><h4>${isFree ? (a.typed ? "내가 쓴 말" : "내가 한 말 (받아쓰기)") : "내 답변 (받아쓰기)"}</h4><p class="transcript">${esc(myText)}</p></section>`}
+      ${an.intent_ko ? `<section><h4>AI가 이해한 내 의도</h4><div class="intent">💬 ${esc(an.intent_ko)}</div>
+        <p class="muted small">의도가 다르게 이해됐다면, 상황 설명을 더 구체적으로 적고 다시 말해 보세요.</p></section>` : ""}
       <section class="corrected-sec">
         <div class="sec-head"><h4>원어민 교정본</h4>
           <div class="btns"><button class="btn small" data-say="${esc(an.corrected)}">🔊 듣기</button>
@@ -374,7 +384,7 @@ function answerCard(a, { practice = false } = {}) {
         <span class="muted small">${a.bankAdded ? `표현 뱅크에 새로 ${a.bankAdded}개 저장됨` : "표현 뱅크에 저장됨"}</span></div>
         <div class="exprs">${(an.expressions || []).map(exprCard).join("")}</div></section>
       ${an.progress_ko ? `<section><h4>4-3-2 변화 분석</h4><p>${esc(an.progress_ko)}</p></section>` : ""}
-      <section><h4>피드백</h4>${bandsHtml(an.bands, !!a.audioKey && getSettings().aiTranscribe)}
+      ${isFree ? (an.tips_ko ? `<section><div class="tip">🎯 다음 연습 포인트: ${esc(an.tips_ko)}</div></section>` : "") : `<section><h4>피드백</h4>${bandsHtml(an.bands, !!a.audioKey && getSettings().aiTranscribe)}
         <ul class="feedback">
           <li><b>유창성·일관성</b> ${esc(an.feedback?.fluency_ko)}</li>
           <li><b>어휘</b> ${esc(an.feedback?.lexical_ko)}</li>
@@ -382,7 +392,7 @@ function answerCard(a, { practice = false } = {}) {
           <li><b>발음</b> ${esc(an.feedback?.pronunciation_ko)}</li>
         </ul>
         ${an.tips_ko ? `<div class="tip">🎯 다음 연습 포인트: ${esc(an.tips_ko)}</div>` : ""}
-      </section>
+      </section>`}
       <div class="btns"><button class="btn ghost small" data-retry="${a.id}" title="교정을 처음부터 다시 받아요">🔄 다시 교정</button></div>`;
   } else if (a.status === "empty") {
     body = `<div class="notice">🔇 <b>답변이 감지되지 않았어요.</b> 녹음에 말소리가 (거의) 없어서 교정하지 않았어요.${typeof a.voicedSec === "number" ? ` (소리가 감지된 시간 약 ${a.voicedSec.toFixed(1)}초)` : ""}
@@ -398,7 +408,7 @@ function answerCard(a, { practice = false } = {}) {
     body = `<div class="notice"><span class="spinner"></span> ${esc(a.statusMsg || (a.status === "pending" ? "교정 전" : "대기 중…"))}
       ${a.status === "pending" ? `<button class="btn small" data-retry="${a.id}">교정 시작</button>` : ""}</div>`;
   }
-  const again = practice && a.status !== "working" ? `<div class="again"><button class="btn" data-again="${a.id}">🔁 교정본 보고 같은 질문 다시 답하기</button></div>` : "";
+  const again = practice && a.status !== "working" ? `<div class="again"><button class="btn" data-again="${a.id}">🔁 ${isFree ? "교정본 보고 같은 내용 다시 말해 보기" : "교정본 보고 같은 질문 다시 답하기"}</button></div>` : "";
   return `<article class="answer" id="ans-${a.id}">${head}${rec}${body}${again}</article>`;
 }
 
@@ -521,6 +531,7 @@ pages.home = async () => {
       ${!hasSpeechRecognition ? `<div class="notice">이 브라우저는 실시간 받아쓰기를 지원하지 않아요. Chrome이나 Safari를 추천해요. (녹음과 AI 받아쓰기는 그대로 됩니다)</div>` : ""}
     </section>
     <section class="grid4">
+      <a class="tile" href="#free"><div class="tile-ic">💬</div><b>자유 말하기</b><span>하고 싶은 말을 원어민 표현으로</span></a>
       <a class="tile" href="#mock"><div class="tile-ic">🎯</div><b>실전 모의고사</b><span>Part 1→2→3 전체, 약 12~14분</span></a>
       <a class="tile" href="#practice"><div class="tile-ic">🧩</div><b>연습 (바로 교정)</b><span>한 질문씩 답하고 즉시 교정</span></a>
       <a class="tile" href="#432"><div class="tile-ic">⏱</div><b>4-3-2 연습</b><span>같은 주제를 4분·3분·2분</span></a>
@@ -818,6 +829,106 @@ async function run432(area, card, withPrep) {
     if (e !== ABORT) { console.error(e); toast("오류: " + e.message); }
   }
 }
+
+// ----- Free talk -----
+pages.free = async () => {
+  const sid = "free-" + localDate();
+  const last = JSON.parse(localStorage.getItem("ielts-free-last") || "{}");
+  main.innerHTML = `
+    <section class="card" id="fr-setup">
+      <h2>💬 자유 말하기 · 하고 싶은 말을 원어민처럼</h2>
+      <p>평소에 하고 싶은 말을 <b>내 영어로 일단 말해 보세요.</b> AI가 내용과 의도를 파악해서, 원어민이 그 상황에서 실제로 할 법한 자연스러운 표현으로 고쳐 줘요. 틀려도 괜찮고, 막히는 단어는 <b>한국어로 말해도 돼요.</b> AI가 녹음을 직접 들을 때는 영어로 바꿔 줘요.</p>
+      <div class="form-row"><label>상황 / 주제 (선택, 구체적일수록 좋아요)
+        <input id="fr-topic" value="${esc(last.topic || "")}" placeholder="예: 연구실 사람들에게 처음 하는 자기소개 / 카페에서 주문 변경 / 교수님께 마감 연장 부탁"></label></div>
+      <div class="form-row"><label>말투</label>
+        <div class="seg" id="fr-tone">${Object.entries(TONE_LABEL).map(([k, v]) => `<button data-t="${k}" class="${(last.tone || "auto") === k ? "on" : ""}">${v}</button>`).join("")}</div></div>
+      <div class="btns"><button class="btn primary big" id="fr-start">🎙 말하기 시작</button></div>
+      <details class="typed"><summary>말 대신 글로 입력하기</summary>
+        <textarea id="fr-text" class="notes" placeholder="하고 싶은 말을 영어로 적어 보세요 (한국어 섞어도 돼요)"></textarea>
+        <button class="btn" id="fr-send">교정받기</button></details>
+    </section>
+    <div id="fr-rec" class="exam hidden">
+      <div class="exam-head"><span class="pill alt">자유 말하기</span><span id="fr-rec-topic" class="muted"></span></div>
+      <div class="rec-panel">
+        <div class="rec-row"><span class="rec-dot on"></span><span id="fr-timer" class="timer">0:00</span><span class="muted">최대 5분</span></div>
+        <div id="fr-live" class="live"></div>
+        <div class="btns" style="justify-content:center"><button class="btn primary big" id="fr-done">말하기 끝 → 교정받기</button>
+        <button class="btn ghost" id="fr-cancel">취소</button></div>
+      </div>
+    </div>
+    <div id="fr-results" data-practice data-sid="${sid}"></div>`;
+  let tone = last.tone || "auto";
+  $$("#fr-tone button").forEach((b) => b.onclick = () => { $$("#fr-tone button").forEach((x) => x.classList.remove("on")); b.classList.add("on"); tone = b.dataset.t; });
+  const ctx = () => { const c = { topic: $("#fr-topic").value.trim(), tone }; localStorage.setItem("ielts-free-last", JSON.stringify(c)); return c; };
+
+  const addAnswer = async (ans) => {
+    await withLock(async () => {
+      let s = await getSession(sid);
+      if (!s) s = { id: sid, date: new Date().toISOString(), mode: "free", title: `자유 말하기 (${localDate()})`, answers: [] };
+      s.answers.push(ans);
+      await saveSession(s);
+    });
+    const res = $("#fr-results");
+    if (!$("h3.day", res)) res.insertAdjacentHTML("afterbegin", `<h3 class="day">오늘 말해 본 것</h3>`);
+    $("h3.day", res).insertAdjacentHTML("afterend", answerCard(ans, { practice: true }));
+    hydrate(res);
+    $("#ans-" + ans.id).scrollIntoView({ behavior: "smooth" });
+    enqueue(sid, ans.id);
+  };
+
+  const record = async (c) => {
+    const box = $("#fr-rec");
+    if (!(await ensureMic(box))) return;
+    $("#fr-setup").classList.add("hidden");
+    box.classList.remove("hidden");
+    $("#fr-rec-topic").textContent = c.topic || "주제 없이";
+    const R = startRunner();
+    try {
+      beep(880, 150);
+      await recorder.start((t) => ($("#fr-live").textContent = t));
+      R.cleanups.push(() => { if (recorder.mr && recorder.mr.state !== "inactive") recorder.stop(); });
+      $("#fr-cancel").onclick = () => { stopRunner(); box.classList.add("hidden"); $("#fr-setup").classList.remove("hidden"); };
+      await R.waitDone($("#fr-done"), 300, (el) => ($("#fr-timer").textContent = fmt(el)));
+      const r = await recorder.stop();
+      stopRunner();
+      let audioKey = null;
+      if (r.blob && r.blob.size) { audioKey = uid(); await idb.put("audio", r.blob, audioKey); }
+      box.classList.add("hidden");
+      $("#fr-setup").classList.remove("hidden");
+      $("#fr-live").textContent = "";
+      await addAnswer({ id: uid(), mode: "free", part: 0, question: c.topic || "자유 말하기", topic: c.topic, tone: c.tone,
+        durationSec: r.durationSec, liveTranscript: r.liveTranscript, audioKey, status: "pending" });
+    } catch (e) { if (e !== ABORT) { console.error(e); toast("오류: " + e.message); } }
+  };
+
+  $("#fr-start").onclick = () => { unlockAudio(); record(ctx()); };
+  $("#fr-send").onclick = async () => {
+    const text = $("#fr-text").value.trim();
+    if (!text) { toast("내용을 먼저 적어 주세요."); return; }
+    const c = ctx();
+    $("#fr-text").value = "";
+    await addAnswer({ id: uid(), mode: "free", part: 0, question: c.topic || "자유 말하기", topic: c.topic, tone: c.tone,
+      durationSec: 0, typed: text, liveTranscript: text, audioKey: null, status: "pending" });
+  };
+
+  const s = await getSession(sid);
+  if (s && s.answers.length) {
+    $("#fr-results").innerHTML = `<h3 class="day">오늘 말해 본 것</h3>` + s.answers.slice().reverse().map((a) => answerCard(a, { practice: true })).join("");
+    hydrate($("#fr-results"));
+  }
+  $("#fr-results").onclick = async (e) => {
+    const again = e.target.closest("[data-again]");
+    if (!again) return;
+    const a = (await getSession(sid)).answers.find((x) => x.id === again.dataset.again);
+    if (!a) return;
+    $("#fr-topic").value = a.topic || "";
+    $$("#fr-tone button").forEach((b) => b.classList.toggle("on", b.dataset.t === (a.tone || "auto")));
+    tone = a.tone || "auto";
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    unlockAudio();
+    record({ topic: a.topic, tone });
+  };
+};
 
 // ----- Session view -----
 pages.session = async (id) => {
