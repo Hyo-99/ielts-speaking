@@ -87,16 +87,19 @@ export const INTERVAL_DAYS = [0, 1, 2, 4, 8, 16, 32];
 export async function getBank() {
   return ((await idb.all("bank")) || []).sort((a, b) => b.addedAt.localeCompare(a.addedAt));
 }
-export async function addToBank(items, source) {
+// perDay: spread first reviews so a big import doesn't make everything due today.
+export async function addToBank(items, source, { perDay = 0 } = {}) {
   const bank = await getBank();
   const seen = new Set(bank.map((b) => norm(b.expression)));
   let added = 0;
   for (const it of items || []) {
     if (!it.expression || seen.has(norm(it.expression))) continue;
     seen.add(norm(it.expression));
+    const now = new Date();
+    const due = perDay ? new Date(now.getTime() + Math.floor(added / perDay) * 864e5) : now;
     await idb.put("bank", {
       id: uid(), ...it, source: source || "",
-      addedAt: new Date().toISOString(), box: 0, due: new Date().toISOString(),
+      addedAt: new Date(now.getTime() - added).toISOString(), box: 0, due: due.toISOString(),
     });
     added++;
   }

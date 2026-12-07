@@ -326,10 +326,10 @@ function exprCard(e) {
   return `<div class="expr">
     <div class="expr-top"><b>${esc(e.expression)}</b> <span class="type">${esc(e.type || "")}</span>
       <button class="icon" data-say="${esc(e.expression)}" title="듣기">🔊</button></div>
-    <div class="stress">${stressHtml(e.stress || "")} <span class="ipa">/${esc((e.ipa || "").replace(/^\/|\/$/g, ""))}/</span></div>
+    <div class="stress">${stressHtml(e.stress || "")}${e.ipa ? ` <span class="ipa">/${esc(String(e.ipa).replace(/^\/|\/$/g, ""))}/</span>` : ""}</div>
     <div class="meaning">${esc(e.meaning_ko)}</div>
     ${e.nuance_ko ? `<div class="nuance">💡 ${esc(e.nuance_ko)}</div>` : ""}
-    ${e.replaces ? `<div class="replaces">내가 한 말: <span>${esc(e.replaces)}</span></div>` : ""}
+    ${e.replaces ? `<div class="replaces">${e.origin === "daily" ? "이 말 대신" : "내가 한 말"}: <span>${esc(e.replaces)}</span></div>` : ""}
     <div class="example">예) ${esc(e.example)} <button class="icon" data-say="${esc(e.example)}" title="듣기">🔊</button></div>
   </div>`;
 }
@@ -970,19 +970,20 @@ pages.bank = async () => {
       <div class="sec-head"><h2>📚 표현 뱅크 <span class="muted">${bank.length}개</span></h2>
         <div class="btns"><a class="btn primary small" href="#review">🧠 복습 (${due})</a>
         <button class="btn small" id="b-anki">Anki용 내보내기</button></div></div>
-      <p class="muted">교정본에서 뽑은 표현이 자동으로 쌓여요. 복습은 <b>한국어 뜻 → 영어로 말하기</b> 방향이라, 알아보는 연습이 아니라 직접 꺼내 쓰는 연습이 돼요.</p>
+      <p class="muted">교정본에서 뽑은 표현과 200 표현 로그·데일리 표현 카드의 표현이 자동으로 쌓여요. 복습은 <b>한국어 뜻 → 영어로 말하기</b> 방향이라, 알아보는 연습이 아니라 직접 꺼내 쓰는 연습이 돼요.</p>
       <div class="form-row inline"><input id="b-q" placeholder="검색 (영어/한국어)">
-        <select id="b-type"><option value="">모든 종류</option>${types.map((t) => `<option>${esc(t)}</option>`).join("")}</select></div>
+        <select id="b-type"><option value="">모든 종류</option>${types.map((t) => `<option>${esc(t)}</option>`).join("")}</select>
+        <select id="b-origin"><option value="">모든 출처</option><option value="answer">내 답변 교정</option><option value="200">200 표현 로그</option><option value="daily">데일리 표현 카드</option></select></div>
     </section>
     <div id="b-list" class="exprs"></div>`;
   const render = () => {
-    const q = $("#b-q").value.toLowerCase(), t = $("#b-type").value;
-    const list = bank.filter((b) => (!t || b.type === t) && (!q || [b.expression, b.meaning_ko, b.example].join(" ").toLowerCase().includes(q)));
+    const q = $("#b-q").value.toLowerCase(), t = $("#b-type").value, o = $("#b-origin").value;
+    const list = bank.filter((b) => (!t || b.type === t) && (!o || (b.origin || "answer") === o) && (!q || [b.expression, b.meaning_ko, b.example, b.replaces].join(" ").toLowerCase().includes(q)));
     $("#b-list").innerHTML = list.map((b) => `<div class="bank-item">${exprCard(b)}
       <div class="bank-meta"><span class="muted small">상자 ${b.box}/6 · ${esc((b.sourceQuestion || "").slice(0, 60))}</span>
       <button class="btn ghost small" data-del="${b.id}">삭제</button></div></div>`).join("") || `<p class="muted">표현이 없어요.</p>`;
   };
-  $("#b-q").oninput = render; $("#b-type").onchange = render;
+  $("#b-q").oninput = render; $("#b-type").onchange = render; $("#b-origin").onchange = render;
   $("#b-list").onclick = async (e) => {
     const d = e.target.closest("[data-del]");
     if (d && confirm("이 표현을 삭제할까요?")) { await deleteBankItem(d.dataset.del); const i = bank.findIndex((b) => b.id === d.dataset.del); bank.splice(i, 1); render(); }
@@ -990,8 +991,8 @@ pages.bank = async () => {
   $("#b-anki").onclick = () => {
     const clean = (s) => String(s || "").replace(/[\t\n\r]+/g, " ");
     const rows = bank.map((b) => [
-      clean(`${b.meaning_ko}${b.replaces ? `<br><small>(내가 한 말: ${b.replaces})</small>` : ""}`),
-      clean(`<b>${b.expression}</b><br>${b.stress} /${(b.ipa || "").replace(/^\/|\/$/g, "")}/<br><i>${b.example}</i>${b.nuance_ko ? `<br><small>${b.nuance_ko}</small>` : ""}`),
+      clean(`${b.meaning_ko}${b.replaces ? `<br><small>(${b.origin === "daily" ? "이 말 대신" : "내가 한 말"}: ${b.replaces})</small>` : ""}`),
+      clean(`<b>${b.expression}</b><br>${b.stress}${b.ipa ? ` /${String(b.ipa).replace(/^\/|\/$/g, "")}/` : ""}<br><i>${b.example}</i>${b.nuance_ko ? `<br><small>${b.nuance_ko}</small>` : ""}`),
       clean(b.type),
     ].join("\t"));
     download(`ielts-expressions-${localDate()}.txt`, rows.join("\n"), "text/tab-separated-values");
@@ -1020,8 +1021,8 @@ pages.review = async () => {
         <div class="muted small">${idx + 1} / ${cards.length} · 상자 ${c.box}/6</div>
         <div class="front">
           <div class="r-meaning">${esc(c.meaning_ko)}</div>
-          ${c.replaces ? `<div class="replaces">내가 원래 했던 말: <span>${esc(c.replaces)}</span></div>` : ""}
-          ${c.sourceQuestion ? `<div class="muted small">질문: ${esc(c.sourceQuestion)}</div>` : ""}
+          ${c.replaces ? `<div class="replaces">${c.origin === "daily" ? "이 말 대신" : "내가 원래 했던 말"}: <span>${esc(c.replaces)}</span></div>` : ""}
+          ${c.sourceQuestion ? `<div class="muted small">${c.origin ? "출처" : "질문"}: ${esc(c.sourceQuestion)}</div>` : ""}
           <p class="muted">이 뜻을 영어로 <b>소리 내어</b> 말해 본 다음, 정답을 확인하세요.</p>
           <div class="btns"><button class="btn ghost small" id="r-hint">힌트</button><button class="btn primary" id="r-show">정답 보기</button></div>
           <div id="r-hint-box" class="hint hidden">${esc(hint)}</div>
@@ -1179,3 +1180,28 @@ async function route() {
 }
 window.addEventListener("hashchange", route);
 route();
+
+// Expressions from the English project logs (data/expressions.json, updated every few days)
+// are added to the bank once. Imported ids are remembered, so deleted ones don't come back.
+async function syncLogExpressions() {
+  let data;
+  try {
+    const r = await fetch("data/expressions.json", { cache: "no-cache" });
+    if (!r.ok) return 0;
+    data = await r.json();
+  } catch { return 0; }
+  const KEY = "log-expressions-imported";
+  let done;
+  try { done = new Set(JSON.parse(localStorage.getItem(KEY)) || []); } catch { done = new Set(); }
+  const fresh = (data.items || []).filter((it) => it.id && it.expression && !done.has(it.id));
+  if (!fresh.length) return 0;
+  const added = await addToBank(fresh.map(({ id, key, ...it }) => ({ ...it, logId: id })), "log", { perDay: 20 });
+  fresh.forEach((it) => done.add(it.id));
+  try { localStorage.setItem(KEY, JSON.stringify([...done])); } catch {}
+  if (added) toast(`📚 로그에서 새 표현 ${added}개를 표현 뱅크에 넣었어요.${added > 20 ? " 복습은 하루 20개씩 나눠서 나와요." : ""}`, 6000);
+  return added;
+}
+syncLogExpressions().then((n) => {
+  const page = location.hash.replace(/^#/, "").split("/")[0];
+  if (n && ["", "home", "bank"].includes(page)) route();
+});
